@@ -1,0 +1,18 @@
+spring:
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri:
+
+app:
+  aws:
+    region: us-east-1
+  tables:
+    notification-events: notification_events
+    subscriptions: subscriptions
+  queues:
+    deliveries-url: deliveries
+  pagination:
+    default-limit: 50
+    max-limit: 100

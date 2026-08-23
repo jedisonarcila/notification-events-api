@@ -1,0 +1,310 @@
+openapi: 3.0.3
+info:
+  title: Notification Events Self-Service API
+  description: >
+    Self-service API for Cobre's notification system. Every request is authenticated with an
+    M2M JWT (Cognito client_credentials) carrying a client_id claim; every operation is scoped
+    to that client_id. See specs/001-notification-events-api/spec.md for full acceptance
+    criteria (FR-001..FR-025).
+  version: "1.0.0"
+servers:
+  - url: /
+security:
+  - bearerAuth: []
+tags:
+  - name: notifications
+  - name: subscriptions
+
+paths:
+  /notification-events:
+    get:
+      tags: [notifications]
+      summary: List my delivered notifications (US-1, FR-001..FR-005)
+      operationId: listNotificationEvents
+      parameters:
+        - name: from
+          in: query
+          schema: { type: string, format: date-time }
+          description: Inclusive lower bound on delivery_date (ISO-8601).
+        - name: to
+          in: query
+          schema: { type: string, format: date-time }
+          description: Inclusive upper bound on delivery_date (ISO-8601).
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/DeliveryStatus' }
+        - name: cursor
+          in: query
+          schema: { type: string }
+          description: Opaque pagination cursor from a previous response's nextCursor.
+        - name: limit
+          in: query
+          schema: { type: integer, default: 50, minimum: 1, maximum: 100 }
+      responses:
+        '200':
+          description: Page of the caller's own notifications (possibly empty), most recent first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationEventPage' }
+        '400':
+          description: Invalid filter (e.g. from > to, malformed cursor).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /notification-events/{id}:
+    get:
+      tags: [notifications]
+      summary: Get notification detail (US-2, FR-006..FR-008)
+      operationId: getNotificationEvent
+      parameters:
+        - $ref: '#/components/parameters/NotificationId'
+      responses:
+        '200':
+          description: The notification's detail, only if owned by the caller's client_id.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationEvent' }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: >
+            Not found — either the notification does not exist, or it belongs to a different
+            client (the two cases are indistinguishable by design, to avoid revealing existence
+            of another tenant's data).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /notification-events/{id}/replay:
+    post:
+      tags: [notifications]
+      summary: Replay a definitively failed notification (US-3, FR-009..FR-013)
+      operationId: replayNotificationEvent
+      parameters:
+        - $ref: '#/components/parameters/NotificationId'
+      responses:
+        '202':
+          description: >
+            Replay accepted for asynchronous processing (does not mean delivery has completed).
+            A new delivery attempt is queued reusing the notification's existing deterministic id.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReplayAccepted' }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Notification does not exist or does not belong to the caller's client_id.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: The notification is already COMPLETED; nothing to replay.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /subscriptions:
+    post:
+      tags: [subscriptions]
+      summary: Create a subscription (US-4, FR-014..FR-017, FR-025)
+      operationId: createSubscription
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateSubscriptionRequest' }
+      responses:
+        '201':
+          description: Subscription created, active, owned by the caller's client_id.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Subscription' }
+        '400':
+          description: Invalid event_type, or webhook_url fails SSRF validation.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: An active subscription with the exact same event_type and webhook_url already exists.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+    get:
+      tags: [subscriptions]
+      summary: List my subscriptions (US-5, FR-018)
+      operationId: listSubscriptions
+      responses:
+        '200':
+          description: All of the caller's subscriptions (possibly empty).
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Subscription' }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /subscriptions/{subscriptionId}:
+    get:
+      tags: [subscriptions]
+      summary: Get one subscription (US-5, FR-018..FR-019)
+      operationId: getSubscription
+      parameters:
+        - $ref: '#/components/parameters/SubscriptionId'
+      responses:
+        '200':
+          description: The subscription, only if owned by the caller's client_id.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Subscription' }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Subscription does not exist or does not belong to the caller's client_id.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+    put:
+      tags: [subscriptions]
+      summary: Update a subscription's webhook URL (US-6, FR-020)
+      operationId: updateSubscription
+      parameters:
+        - $ref: '#/components/parameters/SubscriptionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateSubscriptionRequest' }
+      responses:
+        '200':
+          description: Subscription updated with the revalidated webhook_url.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Subscription' }
+        '400':
+          description: New webhook_url fails SSRF validation.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Subscription does not exist or does not belong to the caller's client_id.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+    delete:
+      tags: [subscriptions]
+      summary: Deactivate a subscription (soft-disable) (US-6, FR-021)
+      operationId: deactivateSubscription
+      parameters:
+        - $ref: '#/components/parameters/SubscriptionId'
+      responses:
+        '204':
+          description: Subscription marked inactive; record preserved (not deleted).
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Subscription does not exist or does not belong to the caller's client_id.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Cognito-issued M2M token (client_credentials); client_id is read from a token claim.
+
+  parameters:
+    NotificationId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+      description: The notification's deterministic notification_event_id.
+    SubscriptionId:
+      name: subscriptionId
+      in: path
+      required: true
+      schema: { type: string }
+
+  responses:
+    Unauthorized:
+      description: Missing, invalid, or expired credential.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
+  schemas:
+    DeliveryStatus:
+      type: string
+      enum: [COMPLETED, FAILED]
+
+    NotificationEvent:
+      type: object
+      properties:
+        notification_event_id: { type: string }
+        event_type: { type: string }
+        delivery_status: { $ref: '#/components/schemas/DeliveryStatus' }
+        delivery_date: { type: string, format: date-time }
+        attempt_count: { type: integer }
+        last_error: { type: string, nullable: true }
+        webhook_url: { type: string, format: uri }
+      required: [notification_event_id, event_type, delivery_status, delivery_date, attempt_count, webhook_url]
+
+    NotificationEventPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/NotificationEvent' }
+        nextCursor:
+          type: string
+          nullable: true
+      required: [items]
+
+    ReplayAccepted:
+      type: object
+      properties:
+        notification_event_id: { type: string }
+        status:
+          type: string
+          enum: [REPLAY_ACCEPTED]
+      required: [notification_event_id, status]
+
+    Subscription:
+      type: object
+      properties:
+        subscription_id: { type: string }
+        event_type: { type: string }
+        webhook_url: { type: string, format: uri }
+        active: { type: boolean }
+      required: [subscription_id, event_type, webhook_url, active]
+
+    CreateSubscriptionRequest:
+      type: object
+      properties:
+        event_type: { type: string }
+        webhook_url: { type: string, format: uri }
+      required: [event_type, webhook_url]
+
+    UpdateSubscriptionRequest:
+      type: object
+      properties:
+        webhook_url: { type: string, format: uri }
+      required: [webhook_url]
+
+    Error:
+      type: object
+      properties:
+        code: { type: string }
+        message: { type: string }
+      required: [code, message]
