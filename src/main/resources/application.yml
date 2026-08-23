@@ -1,0 +1,34 @@
+spring:
+  application:
+    name: notification-events-api
+  jackson:
+    property-naming-strategy: SNAKE_CASE
+  threads:
+    virtual:
+      enabled: true
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${COGNITO_ISSUER_URI:}
+
+app:
+  aws:
+    region: ${AWS_REGION:us-east-1}
+  tables:
+    notification-events: ${TABLE_EVENTS:notification_events}
+    subscriptions: ${TABLE_SUBS:subscriptions}
+  queues:
+    deliveries-url: ${QUEUE_DELIVERIES_URL:deliveries}
+  pagination:
+    default-limit: 50
+    max-limit: 100
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,metrics
+  metrics:
+    tags:
+      application: ${spring.application.name}
